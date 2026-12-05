@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 64 64">
+  <!-- Virtual KM Switch: a keycap with the pointer over its corner, on the controller's accent. -->
+  <rect width="64" height="64" rx="14" fill="#5B6CFF"/>
+  <rect x="7" y="8" width="38" height="38" rx="9" fill="none" stroke="#FFFFFF" stroke-width="4"/>
+  <rect x="14" y="13" width="24" height="22" rx="5" fill="#FFFFFF" fill-opacity="0.35"/>
+  <!-- The pointer, with a halo in the tile colour that cuts it free of the keycap. -->
+  <path d="M34 27v26l6.5-6 4.6 10 4.6-2.1-4.6-9.7H54z" fill="#5B6CFF" stroke="#5B6CFF" stroke-width="7" stroke-linejoin="round"/>
+  <path d="M34 27v26l6.5-6 4.6 10 4.6-2.1-4.6-9.7H54z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="1.5" stroke-linejoin="round"/>
+</svg>
