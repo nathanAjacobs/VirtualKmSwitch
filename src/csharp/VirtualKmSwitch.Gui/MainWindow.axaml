@@ -74,14 +74,37 @@
                     Orientation="Horizontal"
                     Spacing="11"
                     Margin="24,4,14,18">
-                    <Border Width="30" Height="30" CornerRadius="9" Background="{DynamicResource AccentBrush}">
-                        <TextBlock
-                            Text="K"
-                            FontSize="16"
-                            FontWeight="Bold"
-                            Foreground="{DynamicResource OnAccentBrush}"
-                            HorizontalAlignment="Center"
-                            VerticalAlignment="Center" />
+                    <!--
+                        The logo, drawn from assets/logo.svg on its 64-unit grid: a keycap with the
+                        pointer over its corner. Its colours are the app icon's, fixed rather than
+                        taken from the palette, so the mark is the same in both themes and matches
+                        the icon on the taskbar.
+                    -->
+                    <Border Width="30" Height="30" CornerRadius="7" Background="#5B6CFF">
+                        <Viewbox>
+                            <Canvas Width="64" Height="64">
+                                <Path
+                                    Data="M16,8 H36 A9,9 0 0 1 45,17 V37 A9,9 0 0 1 36,46 H16 A9,9 0 0 1 7,37 V17 A9,9 0 0 1 16,8 Z"
+                                    Stroke="#FFFFFF"
+                                    StrokeThickness="4" />
+                                <Path
+                                    Data="M19,13 H33 A5,5 0 0 1 38,18 V30 A5,5 0 0 1 33,35 H19 A5,5 0 0 1 14,30 V18 A5,5 0 0 1 19,13 Z"
+                                    Fill="#FFFFFF"
+                                    Opacity="0.35" />
+                                <Path
+                                    Data="M34,27 V53 L40.5,47 L45.1,57 L49.7,54.9 L45.1,45.2 H54 Z"
+                                    Fill="#5B6CFF"
+                                    Stroke="#5B6CFF"
+                                    StrokeThickness="7"
+                                    StrokeJoin="Round" />
+                                <Path
+                                    Data="M34,27 V53 L40.5,47 L45.1,57 L49.7,54.9 L45.1,45.2 H54 Z"
+                                    Fill="#FFFFFF"
+                                    Stroke="#FFFFFF"
+                                    StrokeThickness="1.5"
+                                    StrokeJoin="Round" />
+                            </Canvas>
+                        </Viewbox>
                     </Border>
 
                     <StackPanel VerticalAlignment="Center">

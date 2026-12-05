@@ -23,6 +23,7 @@ For how and why it is built this way, see [ARCHITECTURE.md](ARCHITECTURE.md).
 | `src/csharp/` | The controller UI, .NET with Avalonia (`VirtualKmSwitch.Gui`), and its solution, `VirtualKmSwitch.slnx`. |
 | `deploy/service.ps1` | Installs and manages the service from a development build. |
 | `installer/` | Builds the setup (an MSI inside a Burn bundle) that installs everything. |
+| `assets/` | The logo as SVG, and `render-icons.ps1`, which renders it into the controller's icon and the installer's logo. |
 
 ---
 
