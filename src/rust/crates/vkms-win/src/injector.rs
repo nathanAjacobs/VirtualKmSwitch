@@ -26,6 +26,10 @@ const BUTTON_DOWN: [MOUSE_EVENT_FLAGS; 5] =
 const BUTTON_UP: [MOUSE_EVENT_FLAGS; 5] =
     [MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_XUP, MOUSEEVENTF_XUP];
 
+/// A virtual key no keyboard produces and no application acts on, sent between a Windows key's
+/// press and release so the release is not taken as "open Start". The value PowerToys uses.
+const DUMMY_KEY: u16 = 0xFF;
+
 const XBUTTON1: i32 = 0x0001;
 const XBUTTON2: i32 = 0x0002;
 
@@ -73,6 +77,21 @@ impl InputInjector {
     /// modifier is down here, since its key-up will be swallowed while engaged.
     pub fn release_virtual_key(virtual_key: u16) -> u32 {
         send(&[key_input(virtual_key, 0, KEYEVENTF_KEYUP)])
+    }
+
+    /// Releases a Windows key locally without opening Start: a dummy key down and up go first, so
+    /// the local machine does not see a lone press and release of the Windows key. The trick
+    /// PowerToys uses for the same purpose.
+    ///
+    /// One `SendInput` call, so nothing can land between the dummy and the release. Safe to call
+    /// from inside our own hook callback, and meant to be: `SendInput` only queues the events, which
+    /// reach the hook after the callback returns and pass it as ours.
+    pub fn release_windows_key_quietly(virtual_key: u16) -> u32 {
+        send(&[
+            key_input(DUMMY_KEY, 0, 0),
+            key_input(DUMMY_KEY, 0, KEYEVENTF_KEYUP),
+            key_input(virtual_key, 0, KEYEVENTF_KEYUP | KEYEVENTF_EXTENDEDKEY),
+        ])
     }
 }
 

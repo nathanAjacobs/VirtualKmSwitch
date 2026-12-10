@@ -16,7 +16,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use vkms_core::held_keys::HeldKeyTracker;
-use vkms_core::hotkeys::{HotkeyActionKind, HotkeyMatcher};
+use vkms_core::hotkeys::{HotkeyActionKind, HotkeyMatcher, VK_LWIN, VK_RWIN};
+use vkms_core::windows_key::{WindowsKeyAction, WindowsKeyGate};
 use vkms_core::{clock, keyboard, InputEvent, InputEventKind};
 use vkms_win::focus_decoy::FocusDecoy;
 use vkms_win::hook::{HookInputInfo, LowLevelHook};
@@ -45,6 +46,10 @@ struct Inner {
 
     /// Whether the decoy is used at all; a setting of this machine's, applied by the service.
     decoy_enabled: AtomicBool,
+
+    /// Lets the Windows key down through while driving, so Windows-key shortcuts do not reach this
+    /// machine; see [`vkms_core::windows_key`].
+    windows_key: WindowsKeyGate,
 }
 
 impl Inner {
@@ -58,7 +63,8 @@ impl Inner {
         }
 
         let virtual_key = info.data as u16;
-        let (matched, swallow) = self.matcher.process(virtual_key, keyboard::is_key_up_message(info.message));
+        let is_up = keyboard::is_key_up_message(info.message);
+        let (matched, swallow) = self.matcher.process(virtual_key, is_up);
 
         if matched.is_match() {
             if matched.kind == HotkeyActionKind::Panic {
@@ -70,16 +76,52 @@ impl Inner {
             return true;
         }
 
-        if engaged {
-            if let Some(event) = keyboard::try_translate(info.message, virtual_key, info.code, info.flags, clock::ticks()) {
-                self.held.record(&event);
-                (self.sink)(&event);
+        match self.windows_key.on_key(virtual_key, is_up, engaged) {
+            WindowsKeyAction::PassThrough => {
+                self.forward(info, virtual_key);
+                return false;
             }
+            WindowsKeyAction::SwallowAndReleaseQuietly => {
+                if engaged {
+                    self.forward(info, virtual_key);
+                }
+                self.release_windows_keys_quietly();
+                return true;
+            }
+            WindowsKeyAction::Swallow => {
+                if engaged {
+                    self.forward(info, virtual_key);
+                }
+                return true;
+            }
+            WindowsKeyAction::OrdinaryAndReleaseQuietly => self.release_windows_keys_quietly(),
+            WindowsKeyAction::Ordinary => {}
+        }
 
+        if engaged {
+            self.forward(info, virtual_key);
             return true;
         }
 
         swallow
+    }
+
+    /// Injects the quiet release here, inside the callback, before it returns -- as PowerToys does.
+    /// Measured: handing it to another thread, to inject a moment later, did not stop Game Bar
+    /// opening on a physical Win+G; injecting here did. `SendInput` only queues, so this does not
+    /// wait on the hook it is called from, and our own hook lets the injected events straight past.
+    fn release_windows_keys_quietly(&self) {
+        for virtual_key in self.windows_key.take_pending() {
+            InputInjector::release_windows_key_quietly(virtual_key);
+        }
+    }
+
+    /// Sends a hooked key to the machine being driven.
+    fn forward(&self, info: &HookInputInfo, virtual_key: u16) {
+        if let Some(event) = keyboard::try_translate(info.message, virtual_key, info.code, info.flags, clock::ticks()) {
+            self.held.record(&event);
+            (self.sink)(&event);
+        }
     }
 
     /// Mouse capture. Runs on the raw-input thread.
@@ -161,6 +203,7 @@ impl EngagementController {
             engaged,
             decoy: FocusDecoy::new()?,
             decoy_enabled: AtomicBool::new(true),
+            windows_key: WindowsKeyGate::new(),
         });
 
         // Hooks first: they must be in place before raw input starts delivering, or the first
@@ -196,7 +239,12 @@ impl EngagementController {
             // held for as long as it is driving another -- and applies them to any input injected
             // into it meanwhile.
             for virtual_key in self.inner.matcher.held_modifier_keys() {
-                InputInjector::release_virtual_key(virtual_key);
+                if virtual_key == VK_LWIN || virtual_key == VK_RWIN {
+                    // A bare release would open Start here.
+                    InputInjector::release_windows_key_quietly(virtual_key);
+                } else {
+                    InputInjector::release_virtual_key(virtual_key);
+                }
             }
 
             if self.inner.decoy_enabled.load(Ordering::Acquire) {

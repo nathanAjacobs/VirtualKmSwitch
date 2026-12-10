@@ -12,5 +12,6 @@ pub mod held_keys;
 pub mod hotkeys;
 pub mod keyboard;
 pub mod spsc;
+pub mod windows_key;
 
 pub use event::{InputEvent, InputEventFlags, InputEventKind};
