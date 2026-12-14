@@ -8,7 +8,7 @@ using VirtualKmSwitch.Gui.Services;
 namespace VirtualKmSwitch.Gui.Pages;
 
 /// <summary>A paired machine as the list shows it.</summary>
-public sealed record MachineRow(Guid NodeId, string DisplayName, string Detail, string Hotkey)
+public sealed record MachineRow(Guid NodeId, string DisplayName, string Detail, string Hotkey, bool IsConnected)
 {
     /// <summary>The letter shown in the row's tile, so a list of machines can be scanned.</summary>
     public string Initial => string.IsNullOrWhiteSpace(DisplayName)
@@ -164,6 +164,45 @@ public partial class MachinesPage : UserControl
         }
 
         return Elevation.SendAsync(_service, ControlVerb.PairWithCode, arguments);
+    }
+
+    /// <summary>
+    /// Locks a paired machine. Win+L cannot do it while driving that machine: Windows acts on it
+    /// here, before anything can forward it, and locks this one instead.
+    /// </summary>
+    /// <remarks>
+    /// No confirmation: locking loses nothing, and the machine is back with its own password.
+    /// </remarks>
+    private async void OnLockClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: Guid nodeId } button)
+        {
+            return;
+        }
+
+        MachineRow? row = _machines.FirstOrDefault(machine => machine.NodeId == nodeId);
+        string name = row?.DisplayName ?? "the machine";
+
+        button.IsEnabled = false;
+        try
+        {
+            ControlResponse response = await _service.SendAsync(
+                ControlVerb.LockMachine,
+                new Dictionary<string, string> { ["nodeId"] = nodeId.ToString() });
+
+            if (!response.Success)
+            {
+                Report(response, $"lock {name}");
+                await RefreshAsync();
+                return;
+            }
+
+            ShowMessage($"Asked {name} to lock.");
+        }
+        finally
+        {
+            button.IsEnabled = row?.IsConnected ?? true;
+        }
     }
 
     private async void OnRemoveClicked(object? sender, RoutedEventArgs e)
@@ -330,7 +369,7 @@ public partial class MachinesPage : UserControl
         foreach (MachineInfo machine in view.Machines.Where(machine => !machine.IsLocal))
         {
             string hotkey = slots.TryGetValue(machine.NodeId, out int slot) ? $"Ctrl+Alt+{slot}" : string.Empty;
-            _machines.Add(new MachineRow(machine.NodeId, machine.Label, Detail(machine), hotkey));
+            _machines.Add(new MachineRow(machine.NodeId, machine.Label, Detail(machine), hotkey, machine.IsConnected));
         }
 
         MachinesEmptyLabel.IsVisible = _machines.Count == 0;

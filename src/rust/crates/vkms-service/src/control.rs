@@ -67,6 +67,7 @@ impl ControlEndpoint {
             ControlVerb::GetSettings => self.get_settings(),
             ControlVerb::SetSettings => self.set_settings(&request),
             ControlVerb::Engage => self.engage(&request),
+            ControlVerb::LockMachine => self.lock(&request).await,
             ControlVerb::Disengage => {
                 // Never an error, even when nothing was engaged. This is what a person reaches for
                 // when they are not sure what state they are in.
@@ -119,6 +120,31 @@ impl ControlEndpoint {
         };
 
         match try_engage(&self.registry, &self.mesh, &self.router, peer) {
+            Ok(()) => ControlResponse::ok(),
+            Err(reason) => ControlResponse::fail(reason),
+        }
+    }
+
+    /// Asks a paired machine to lock itself. Win+L cannot be forwarded -- Windows acts on it here,
+    /// before any hook -- so this is the way to lock the machine being driven.
+    async fn lock(&self, request: &ControlRequest) -> ControlResponse {
+        let Some(peer) = node_id_argument(request) else {
+            return ControlResponse::fail("A 'nodeId' argument is required.");
+        };
+
+        if peer == self.registry.local_node_id() {
+            return ControlResponse::fail("This machine locks with Win+L.");
+        }
+
+        if !self.registry.is_paired(peer) {
+            return ControlResponse::fail("That machine is not paired with this one.");
+        }
+
+        if !self.mesh.is_connected(peer) {
+            return ControlResponse::fail("That machine is paired but not connected right now, so it cannot be locked from here.");
+        }
+
+        match self.mesh.lock_peer(peer).await {
             Ok(()) => ControlResponse::ok(),
             Err(reason) => ControlResponse::fail(reason),
         }

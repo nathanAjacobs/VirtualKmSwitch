@@ -30,6 +30,13 @@ impl InputEventKind {
     /// ordered with the keystrokes around it: the release flushed by an engage must not overtake
     /// the chord that caused it. The router consumes it; it never reaches the wire.
     pub const HOTKEY: Self = Self(6);
+
+    /// Lock this machine, as Win+L would: asked for by a paired machine, carried service to agent.
+    ///
+    /// Win+L cannot be forwarded, because Windows acts on it before any hook runs, so it locks the
+    /// machine it was typed on instead. This is how a paired machine gets locked deliberately. It
+    /// arrives from the network as a control message, never inside an input batch.
+    pub const LOCK_WORKSTATION: Self = Self(7);
 }
 
 /// Modifier bits describing how to interpret an [`InputEvent`].
@@ -154,6 +161,12 @@ impl InputEvent {
     #[inline]
     pub const fn release_all(timestamp: i64) -> Self {
         Self::new(timestamp, InputEventKind::RELEASE_ALL, InputEventFlags::NONE, 0, 0, 0)
+    }
+
+    /// A request to lock this machine, on its way from the service to the agents.
+    #[inline]
+    pub const fn lock_workstation(timestamp: i64) -> Self {
+        Self::new(timestamp, InputEventKind::LOCK_WORKSTATION, InputEventFlags::NONE, 0, 0, 0)
     }
 
     /// A matched hotkey, on its way from an agent to the service.

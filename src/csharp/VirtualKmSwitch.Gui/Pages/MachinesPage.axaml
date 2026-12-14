@@ -100,7 +100,7 @@
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="pages:MachineRow">
                                 <Border Classes="row">
-                                    <Grid ColumnDefinitions="38,*,Auto,Auto" ColumnSpacing="12">
+                                    <Grid ColumnDefinitions="38,*,Auto,Auto,Auto" ColumnSpacing="12">
 
                                         <Border Grid.Column="0" Classes="tile">
                                             <TextBlock Text="{Binding Initial}" />
@@ -133,8 +133,23 @@
                                             <TextBlock Text="{Binding Hotkey}" Classes="mono" FontSize="11" />
                                         </Border>
 
+                                        <!--
+                                            Win+L locks this machine even while driving that one,
+                                            so this is how that one gets locked. Only a connected
+                                            machine can be asked.
+                                        -->
                                         <Button
                                             Grid.Column="3"
+                                            Content="Lock"
+                                            Classes="ghost"
+                                            VerticalAlignment="Center"
+                                            IsEnabled="{Binding IsConnected}"
+                                            ToolTip.Tip="Lock this machine, as Win+L would there"
+                                            Tag="{Binding NodeId}"
+                                            Click="OnLockClicked" />
+
+                                        <Button
+                                            Grid.Column="4"
                                             Content="Remove"
                                             Classes="ghost danger"
                                             VerticalAlignment="Center"

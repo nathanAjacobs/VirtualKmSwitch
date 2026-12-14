@@ -32,6 +32,9 @@ public enum ControlVerb
     // Closing pairing early only narrows who may pair, so it needs no rights.
     ClosePairingWindow,
 
+    // Locks a connected paired machine, as Win+L would there. Win+L itself locks this machine.
+    LockMachine,
+
     // --- Require administrator rights: they change whom this machine trusts ---
     OpenPairingWindow,
     PairWithCode,

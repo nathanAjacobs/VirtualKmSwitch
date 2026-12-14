@@ -30,6 +30,7 @@ pub mod security;
 pub mod session;
 pub mod shared_memory;
 pub mod thread;
+pub mod workstation;
 
 pub use error::Win32Error;
 

@@ -18,7 +18,7 @@ use vkms_core::{clock, InputEvent, InputEventKind};
 use vkms_ipc::AgentChannel;
 use vkms_win::injector::InputInjector;
 use vkms_win::pointer::{self, PointerSettingsMonitor};
-use vkms_win::{desktop, Win32Error};
+use vkms_win::{desktop, workstation, Win32Error};
 
 use crate::engagement::EngagementController;
 use crate::probe;
@@ -248,7 +248,15 @@ impl Shared {
                 }
 
                 for event in &batch[..count] {
-                    if event.kind == InputEventKind::MOUSE_MOVE {
+                    if event.kind == InputEventKind::LOCK_WORKSTATION {
+                        // Only the agent whose desktop is showing gets here, which is the one
+                        // Windows lets lock. Already locked, the Default agent is not showing, and
+                        // there is nothing to do.
+                        match workstation::lock() {
+                            Ok(()) => log::info!("locked this machine, as a paired machine asked"),
+                            Err(error) => log::warn!("could not lock this machine: {error}"),
+                        }
+                    } else if event.kind == InputEventKind::MOUSE_MOVE {
                         // Calibration is applied here, on the machine that knows its own pointer
                         // settings, rather than by the sender guessing them.
                         let chunks = self

@@ -40,6 +40,10 @@ impl RemoteInput {
                 // agents.
                 InputEventKind::HOTKEY => {}
 
+                // Accepted only as a control message, which is logged on arrival; see
+                // vkms_net::peer_control.
+                InputEventKind::LOCK_WORKSTATION => {}
+
                 _ => {
                     tracker.record(event);
                     self.router.deliver(event);

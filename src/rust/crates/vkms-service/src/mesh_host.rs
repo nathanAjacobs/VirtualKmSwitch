@@ -16,9 +16,10 @@ use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
-use vkms_core::InputEvent;
+use vkms_core::{clock, InputEvent};
 use vkms_net::beacon::{self, BeaconMessage, DiscoveryBeacon};
 use vkms_net::pairing::{self, EnrollmentOutcome, EnrollmentResult, PairingCode, PairingIdentity, PairingWindow};
+use vkms_net::peer_control::PeerControl;
 use vkms_net::PeerMesh;
 
 use crate::registry::PeerRegistry;
@@ -186,6 +187,21 @@ impl MeshHost {
         self.mesh().map_or(0, |mesh| mesh.port())
     }
 
+    /// Asks a connected machine to lock itself. Succeeds once the request is sent: whether it then
+    /// locked is that machine's to know, and an older build there ignores the request.
+    pub async fn lock_peer(&self, peer: Uuid) -> Result<(), String> {
+        let Some(mesh) = self.mesh() else {
+            return Err("The connection to other machines is not running.".into());
+        };
+
+        mesh.send_control(peer, &PeerControl::LockWorkstation.encode())
+            .await
+            .map_err(|error| format!("The lock request could not be sent: {error}"))?;
+
+        log::info!("asked {peer} to lock");
+        Ok(())
+    }
+
     pub fn connected_peers(&self) -> Vec<Uuid> {
         self.mesh().map(|mesh| mesh.connected_peers()).unwrap_or_default()
     }
@@ -279,6 +295,16 @@ impl MeshHost {
 
         let remote = Arc::clone(&self.remote);
         mesh.on_input(move |peer, events, _| remote.receive(peer, events));
+
+        let router = Arc::clone(&self.router);
+        mesh.on_control(move |peer, payload| match PeerControl::decode(payload) {
+            Some(PeerControl::LockWorkstation) => {
+                log::info!("{peer} asked to lock this machine");
+                router.deliver(&InputEvent::lock_workstation(clock::ticks()));
+            }
+            Some(PeerControl::Unknown) => log::info!("{peer} sent a control request this build does not know; ignored"),
+            None => log::warn!("{peer} sent a control frame that is not a control request; ignored"),
+        });
 
         let (remote, router) = (Arc::clone(&self.remote), Arc::clone(&self.router));
         mesh.on_connection_changed(move |peer, connected| {

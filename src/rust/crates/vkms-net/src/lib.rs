@@ -14,6 +14,7 @@ pub mod identity;
 pub mod latency;
 pub mod mesh;
 pub mod pairing;
+pub mod peer_control;
 pub mod pins;
 pub mod send_pump;
 pub mod tls;

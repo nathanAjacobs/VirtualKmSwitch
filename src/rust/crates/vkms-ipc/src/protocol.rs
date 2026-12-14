@@ -52,6 +52,9 @@ pub enum ControlVerb {
     /// Closes the pairing window early. Runtime tier, unlike opening it: see `RUNTIME_VERBS`.
     ClosePairingWindow,
 
+    /// Asks a connected paired machine to lock itself, as Win+L would there.
+    LockMachine,
+
     // --- Administrative tier ---
     /// Opens the pairing window and returns the one-time code to show.
     OpenPairingWindow,
@@ -87,6 +90,9 @@ const RUNTIME_VERBS: &[ControlVerb] = &[
     // do with it is cancel someone else's code. Requiring elevation would mean a second UAC prompt
     // just to take a code off the screen.
     ControlVerb::ClosePairingWindow,
+    // Anyone here may already drive a paired machine and press keys on it; locking it is less than
+    // that, and only ever puts it behind its own password.
+    ControlVerb::LockMachine,
 ];
 
 pub fn tier_for(verb: ControlVerb) -> ControlTier {
@@ -234,6 +240,7 @@ mod tests {
             ControlVerb::SetHotkeys,
             ControlVerb::GetMachines,
             ControlVerb::ClosePairingWindow,
+            ControlVerb::LockMachine,
         ] {
             assert_eq!(ControlTier::Runtime, tier_for(verb), "{verb:?}");
         }

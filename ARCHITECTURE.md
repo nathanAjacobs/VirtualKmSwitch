@@ -402,7 +402,8 @@ PascalCase keys, enums as strings), capped at 64 KB. The Rust server is
 **It is two-tier, and that is what lets the controller stay unelevated:**
 
 - *Runtime* — engage, disengage, read status, read the paired machines, edit this machine's hotkeys,
-  close a pairing window early (which can only narrow who may pair).
+  close a pairing window early (which can only narrow who may pair), lock a connected paired machine
+  (less than driving it, which is already runtime).
 - *Administrative* — show a pairing code, pair with a code, remove a paired machine. Anything that
   widens or changes whom this machine trusts.
 
@@ -461,7 +462,15 @@ resolution is 15.6 ms, several times the whole latency budget.
   after about eleven days of uptime at 10 MHz.
 - TCP rather than UDP: a key-up must never overtake its key-down.
 - **Framing:** 2-byte length + 1-byte type + payload. Input frames are hand-encoded (twelve bytes per
-  event); control messages are JSON in the same envelope.
+  event); control messages are JSON in the same envelope (`vkms-net/src/peer_control.rs`), and one a
+  build does not know is ignored rather than dropping the link.
+- **Locking a paired machine is a control message, because Win+L cannot be forwarded.** Windows acts
+  on Win+L before any hook runs, so pressed while driving another machine it locks the machine it was
+  typed on. The Machines page has a Lock button per connected machine instead: the controller asks
+  its service (`LockMachine`), which sends `{"Type":"LockWorkstation"}` to that machine. Its service
+  hands the agents a `LOCK_WORKSTATION` event, and the agent whose desktop is showing calls
+  `LockWorkStation`. The request is accepted only as a control message, never inside an input
+  batch, so every one is logged on arrival.
 - **Clock synchronisation is part of the transport.** Heartbeats carry NTP's four timestamps, and
   the sample with the **lowest round trip** is kept, since its one-way delays were most nearly equal.
   The responder's own thinking time is subtracted, and a held sample expires after 30 s because

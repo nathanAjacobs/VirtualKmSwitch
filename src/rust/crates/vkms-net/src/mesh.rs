@@ -245,6 +245,22 @@ impl PeerMesh {
         }
     }
 
+    /// Sends a control payload to one peer. Fails if that peer is not connected, since the caller
+    /// is asking for something to happen there and needs to know it could not even be asked.
+    pub async fn send_control(&self, peer: Uuid, payload: &[u8]) -> io::Result<()> {
+        let Some(connection) = self.connection(peer) else {
+            return Err(io::Error::new(io::ErrorKind::NotConnected, "that machine is not connected"));
+        };
+
+        if let Err(error) = connection.send_control(payload).await {
+            log::info!("control send to {peer} failed: {error}");
+            Inner::drop_link(&self.inner, peer, Some(&connection)).await;
+            return Err(error);
+        }
+
+        Ok(())
+    }
+
     /// Sends a control payload to every connected peer.
     pub async fn broadcast_control(&self, payload: &[u8]) {
         let connections: Vec<_> = self

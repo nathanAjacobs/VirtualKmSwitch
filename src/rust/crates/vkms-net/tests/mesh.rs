@@ -8,6 +8,7 @@ use std::time::Duration;
 use common::{wait_for, within};
 use uuid::Uuid;
 use vkms_core::{clock, InputEvent, InputEventFlags};
+use vkms_net::peer_control::PeerControl;
 use vkms_net::{NodeIdentity, PeerMesh, PinStore};
 
 struct TwoNodes {
@@ -96,6 +97,35 @@ async fn input_flows_between_meshes() {
 
     assert!(wait_for(Duration::from_secs(10), || !received.lock().unwrap().is_empty()).await);
     assert_eq!(0x1E, received.lock().unwrap()[0].code);
+
+    nodes.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_control_request_reaches_the_one_peer_it_is_sent_to() {
+    let nodes = TwoNodes::new();
+    let received = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&received);
+    nodes.bob.on_control(move |from, payload| sink.lock().unwrap().push((from, PeerControl::decode(payload))));
+
+    assert!(nodes.connect().await);
+    assert!(wait_for(Duration::from_secs(10), || nodes.bob.connection_count() > 0).await);
+
+    nodes.alice.send_control(nodes.bob_id, &PeerControl::LockWorkstation.encode()).await.unwrap();
+
+    assert!(wait_for(Duration::from_secs(10), || !received.lock().unwrap().is_empty()).await);
+    assert_eq!((nodes.alice_id, Some(PeerControl::LockWorkstation)), received.lock().unwrap()[0]);
+
+    nodes.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_control_request_to_a_peer_that_is_not_connected_fails() {
+    // Unlike input, the caller is asking for something to happen there and must hear it could not.
+    let nodes = TwoNodes::new();
+    nodes.alice.start().await.unwrap();
+
+    assert!(nodes.alice.send_control(nodes.bob_id, &PeerControl::LockWorkstation.encode()).await.is_err());
 
     nodes.shutdown().await;
 }
