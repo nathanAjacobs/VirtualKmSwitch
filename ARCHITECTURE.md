@@ -204,6 +204,20 @@ Consequences:
   machine). The service carries it to the agents as a second bit in the inject ring's control word,
   next to the engaged bit, and that bit means *off*, so a fresh ring of all zeroes means the
   default.
+- **Swallowing the Windows key does not block Windows-key shortcuts — MEASURED.** With a physical
+  keyboard, the hook saw and swallowed Win down, G down, G up and Win up, and Xbox Game Bar opened on
+  the local machine anyway, while the same keys also reached the machine being driven. The same
+  sequence *injected* was blocked, which is why it took a real keyboard to see. What works is how
+  PowerToys disables a Windows-key shortcut (`vkms-core/src/windows_key.rs`): while engaged, **Win
+  down is let through locally** (and forwarded). The first other key pressed while it is held is
+  swallowed as usual, and the hook releases Win locally *there and then, from inside the callback*:
+  a dummy key (VK `0xFF`) down and up, then Win up, in one `SendInput`, tagged with our signature.
+  The dummy keeps the release from counting as a lone press, which would open Start. The physical
+  Win up is swallowed when it comes, and a Win tapped on its own gets the same quiet release.
+  Variants that failed, all with a physical Win+G: swallowing both keys; letting Win through with
+  the release only when Win came up; and the right release at G, but injected from another thread
+  a few milliseconds later. Cost: Win+L now locks this machine too, since Windows handles it before
+  any hook and sees Win held. Check it by hand with `vkms-spike --block <seconds>`.
 - Both sources stamp the performance counter at capture. It is used rather than Rust's `Instant`
   because the stamp has to mean the same thing in the agent that takes it and the service that
   converts it, and `Instant` keeps its origin private.

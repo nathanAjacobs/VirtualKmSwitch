@@ -7,6 +7,10 @@
 //!
 //! `--uac-service` is the service's half of the secure-desktop check, driven by
 //! `src/rust/spike/run-uac-check.ps1`; see [`uac`].
+//!
+//! `--block <seconds>` blocks local input at once, as while driving another machine, and prints
+//! the keys captured, for checking by hand what still reaches the local machine -- Windows-key
+//! shortcuts such as Win+G. `--no-decoy` leaves the focus decoy out.
 
 mod uac;
 
@@ -61,6 +65,8 @@ fn main() {
         query_service(&pipe)
     } else if flag("--engage") {
         engagement_demo()
+    } else if let Some(seconds) = value("--block").and_then(|text| text.parse().ok()) {
+        block_for(Duration::from_secs(seconds), !flag("--no-decoy"))
     } else if flag("--hooks") {
         verify_hook_health()
     } else {
@@ -334,6 +340,40 @@ fn engagement_demo() -> i32 {
     println!();
     println!("  captured {} events while engaged", captured.load(Ordering::Relaxed));
     println!("  final state: {}", if controller.is_engaged() { "engaged" } else { "local" });
+    0
+}
+
+/// Blocks local input at once, as this machine does while driving another, for `duration`, and
+/// prints every key the hook captured. For checking what still reaches the local machine through
+/// blocking -- Windows-key shortcuts, for one.
+fn block_for(duration: Duration, decoy: bool) -> i32 {
+    // A hard backstop: blocking must never outlive this process, whatever else goes wrong.
+    let backstop = duration + Duration::from_secs(10);
+    std::thread::spawn(move || {
+        sleep(backstop);
+        std::process::exit(99);
+    });
+
+    let sink = Arc::new(|event: &InputEvent| {
+        if event.kind == InputEventKind::KEY {
+            println!("  captured key code={:#x} flags={:#x}", event.code, event.flags.0);
+        }
+    });
+
+    let controller = match EngagementController::new(sink, Arc::new(AtomicBool::new(false)), || true) {
+        Ok(controller) => controller,
+        Err(error) => {
+            println!("could not install capture: {error}");
+            return 1;
+        }
+    };
+
+    controller.set_focus_decoy_enabled(decoy);
+    controller.set_engaged(true);
+    println!("BLOCKING for {}s, focus decoy {}", duration.as_secs(), if decoy { "on" } else { "off" });
+    sleep(duration);
+    controller.set_engaged(false);
+    println!("UNBLOCKED");
     0
 }
 
