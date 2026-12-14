@@ -11,6 +11,7 @@ use vkms_core::hotkeys::HotkeyActionKind;
 use vkms_ipc::pipe_server::ControlPipeServer;
 use vkms_net::NodeIdentity;
 
+use crate::clipboard::{ClipboardSync, ClipboardTransport};
 use crate::control::{try_engage, ControlEndpoint};
 use crate::mesh_host::{MeshHost, MeshOptions};
 use crate::paths;
@@ -82,6 +83,7 @@ pub async fn start(options: ServiceOptions) -> io::Result<RunningService> {
     let mesh = MeshHost::new(Arc::clone(&registry), Arc::clone(&router), remote, options.mesh.clone());
 
     wire_hotkeys(&registry, &router, &mesh);
+    wire_clipboard(&registry, &router, &mesh, &channels);
 
     // A target that cannot take a key event is released rather than fed a stream with holes in it.
     let weak_router = Arc::downgrade(&router);
@@ -137,6 +139,38 @@ fn release_on_session_change(router: &Arc<InputRouter>) -> impl Fn(u32, u32) + S
             }
             router.disengage();
         }
+    }
+}
+
+/// Shares clipboard text with each machine as driving it begins, and takes back what was copied
+/// there as it ends.
+fn wire_clipboard(registry: &Arc<PeerRegistry>, router: &Arc<InputRouter>, mesh: &Arc<MeshHost>, channels: &Arc<AgentChannels>) {
+    let settings = Arc::downgrade(registry);
+    let target = Arc::downgrade(router);
+
+    let clipboard = ClipboardSync::start(
+        Arc::clone(channels) as _,
+        Arc::new(MeshTransport(Arc::downgrade(mesh))),
+        move || settings.upgrade().is_some_and(|registry| registry.settings().load().clipboard_sync_enabled),
+        move || target.upgrade().and_then(|router| router.target()),
+    );
+
+    let hearing = Arc::clone(&clipboard);
+    mesh.on_control(move |peer, payload| hearing.receive(peer, payload));
+    router.on_engagement_changed(move |previous, next| clipboard.engagement_changed(previous, next));
+}
+
+struct MeshTransport(Weak<MeshHost>);
+
+impl ClipboardTransport for MeshTransport {
+    fn send(&self, peer: uuid::Uuid, payload: Vec<u8>) -> vkms_ipc::pipe_server::BoxFuture<bool> {
+        let mesh = self.0.clone();
+        Box::pin(async move {
+            match mesh.upgrade() {
+                Some(mesh) => mesh.send_control(peer, &payload).await,
+                None => false,
+            }
+        })
     }
 }
 

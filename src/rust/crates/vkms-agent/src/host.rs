@@ -20,6 +20,7 @@ use vkms_win::injector::InputInjector;
 use vkms_win::pointer::{self, PointerSettingsMonitor};
 use vkms_win::{desktop, Win32Error};
 
+use crate::clipboard::ClipboardServant;
 use crate::engagement::EngagementController;
 use crate::probe;
 
@@ -52,6 +53,7 @@ pub struct AgentHost {
     shared: Arc<Shared>,
     controller: Option<Arc<EngagementController>>,
     pointer: Option<PointerSettingsMonitor>,
+    clipboard: Option<ClipboardServant>,
     threads: Vec<JoinHandle<()>>,
 }
 
@@ -113,7 +115,13 @@ impl AgentHost {
             })?,
         ];
 
-        Ok(Self { shared, controller: Some(controller), pointer: Some(pointer), threads })
+        // Clipboard sharing is a convenience; an agent that cannot offer it still has input to move.
+        let clipboard = ClipboardServant::start(&shared.channel).unwrap_or_else(|error| {
+            log::error!("clipboard sharing is unavailable: {error}");
+            None
+        });
+
+        Ok(Self { shared, controller: Some(controller), pointer: Some(pointer), clipboard, threads })
     }
 
     pub fn injected_count(&self) -> i64 {
@@ -133,6 +141,7 @@ impl Drop for AgentHost {
             let _ = thread.join();
         }
 
+        self.clipboard.take();
         self.pointer.take();
         self.controller.take();
     }

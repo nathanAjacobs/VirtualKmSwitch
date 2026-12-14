@@ -36,9 +36,9 @@ For how and why it is built this way, see [ARCHITECTURE.md](ARCHITECTURE.md).
 | Capture, blocking, hotkeys, panic key, hook watchdog | Ported from the C# version |
 | Calibrated injection, including into a live UAC prompt | Ported from the C# version |
 | Controller: status, machines, pairing, hotkey editor, tray icon | Works |
-| Clipboard sync | Not implemented |
+| Clipboard sync (text): shared on switching to a machine, brought back on leaving it if something was copied there | Works; tested end to end over real TLS and against the real clipboard, not yet between two physical machines |
 
-249 Rust tests pass: `cargo test --workspace`, in `src/rust`.
+282 Rust tests pass: `cargo test --workspace`, in `src/rust`.
 
 ---
 

@@ -657,9 +657,53 @@ confirmed against the real notification area, and close-to-tray was driven end t
 
 ---
 
-## 13. Current state
+## 13. Clipboard — text only
 
-**Built and tested** (`cargo test --workspace`: 249 tests, including two complete services pairing
+The clipboard moves when control moves, not continuously. The machine doing the driving is the hub:
+
+- **Driving begins.** It reads its own clipboard and shares the text with the machine about to be
+  driven, which puts it on its clipboard. Paste there, and you get what was copied here.
+- **Driving ends.** It asks for the clipboard back. The other machine answers **only if something
+  was copied there since the share**. Otherwise this machine's clipboard is left exactly as it was,
+  so a quick look at another machine never overwrites what you had copied.
+- **Switching straight from one machine to another** does both: the clipboard comes back from the
+  machine being left and goes on to the next. Text that arrives after the next machine was already
+  given the clipboard is given to it again.
+
+"Copied since" is the clipboard's sequence number (`GetClipboardSequenceNumber`), which moves on
+every copy and on nothing else. The driven machine records it, per driving machine, when the share
+lands, and compares on the collect. **It must be read after `CloseClipboard` — MEASURED.** A reading
+taken while the clipboard was still open had already moved by the time anyone looked, so the
+comparison always said something had been copied.
+
+The service cannot touch the clipboard: it belongs to the interactive window station, and the
+service is in session 0. It asks the **Default desktop's agent**, through a mailbox in shared memory
+beside the input rings (`vkms-ipc/src/clipboard_mailbox.rs`). One request at a time, with a state
+word deciding which side owns the region, and a request id so a reply the service gave up waiting
+for is never taken as the answer to the next request. The agent does the work on a message window's
+thread (`vkms-agent/src/clipboard.rs`). That window becomes the clipboard's owner when it writes, and
+Windows *sends* the owner `WM_DESTROYCLIPBOARD` when the next application copies, so a thread that
+did not pump would hang that application.
+
+On the wire the messages are JSON control frames: `ClipboardShare`, `ClipboardCollect`,
+`ClipboardReturn`. Text is cut into 32 KB parts, base64 encoded so each part fits a frame; at most
+16 MB is shared, and anything larger stays where it was copied. A machine running an older build
+ignores control frames it does not know, so it simply takes no part.
+
+A collected answer is dropped if the console changed hands while it was on its way: it would put one
+user's text on the next user's clipboard. Everything runs on one task per machine, in order, so a
+share and the collect after it cannot overtake each other. The `ClipboardSyncEnabled` option in
+`local.json` turns it off for a machine, both as driver and as driven. It is on by default and the
+controller has no switch for it yet.
+
+`vkms-spike --clipboard` checks the agent's half against the real clipboard, and puts back the text
+that was there.
+
+---
+
+## 14. Current state
+
+**Built and tested** (`cargo test --workspace`: 282 tests, including two complete services pairing
 by code and driving each other over real TLS on loopback):
 
 - Pairing by code, both directions of trust, refusal of a wrong code and of an intercepted connection.
@@ -680,11 +724,13 @@ by code and driving each other over real TLS on loopback):
   panic all act, and leaving releases the held modifiers and sends `ReleaseAll`. Mouse buttons were
   not exercised in that run.
 
-Clipboard sharing is not implemented.
+Clipboard sharing is text only (§13). It is tested end to end over real TLS with the agents' half
+stood in for, and the agents' half against the real clipboard by `vkms-spike --clipboard`; not yet
+between two physical machines.
 
 ---
 
-## 14. Non-goals
+## 15. Non-goals
 
 Video/display switching, file transfer, drag-and-drop between machines, non-Windows peers, gamepad
 forwarding, and driving another machine's BIOS or pre-boot environment.

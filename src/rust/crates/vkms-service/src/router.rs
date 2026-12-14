@@ -29,6 +29,7 @@ pub trait PeerSender: Send + Sync {
 type HotkeyHandler = Box<dyn Fn(HotkeyActionKind, i32) + Send + Sync>;
 type StallHandler = Box<dyn Fn(Uuid) + Send + Sync>;
 type CaptureHandler = Box<dyn Fn(&InputEvent) + Send + Sync>;
+type EngagementHandler = Box<dyn Fn(Option<Uuid>, Option<Uuid>) + Send + Sync>;
 
 const BATCH_SIZE: usize = 256;
 
@@ -50,6 +51,7 @@ pub struct InputRouter {
     hotkey_handlers: RwLock<Vec<HotkeyHandler>>,
     stall_handlers: RwLock<Vec<StallHandler>>,
     capture_handlers: RwLock<Vec<CaptureHandler>>,
+    engagement_handlers: RwLock<Vec<EngagementHandler>>,
 
     forwarded_from_agents: AtomicI64,
     delivered_to_agents: AtomicI64,
@@ -66,6 +68,7 @@ impl InputRouter {
             hotkey_handlers: RwLock::new(Vec::new()),
             stall_handlers: RwLock::new(Vec::new()),
             capture_handlers: RwLock::new(Vec::new()),
+            engagement_handlers: RwLock::new(Vec::new()),
             forwarded_from_agents: AtomicI64::new(0),
             delivered_to_agents: AtomicI64::new(0),
             sent_to_peer: AtomicI64::new(0),
@@ -94,6 +97,12 @@ impl InputRouter {
     /// Called for every event captured locally, after it has been offered to the target.
     pub fn on_captured(&self, handler: impl Fn(&InputEvent) + Send + Sync + 'static) {
         push(&self.capture_handlers, Box::new(handler));
+    }
+
+    /// Called with the machine that was being driven and the one that is now, whenever that changes.
+    /// Runs on whichever thread changed it, so it must not block.
+    pub fn on_engagement_changed(&self, handler: impl Fn(Option<Uuid>, Option<Uuid>) + Send + Sync + 'static) {
+        push(&self.engagement_handlers, Box::new(handler));
     }
 
     /// The peer being driven, if any.
@@ -136,6 +145,7 @@ impl InputRouter {
 
         self.publish_engaged(true);
         log::info!("engaged with {peer}");
+        self.announce(previous, Some(peer));
     }
 
     /// Returns control to this machine. Harmless when nothing is engaged.
@@ -150,6 +160,16 @@ impl InputRouter {
         }
 
         self.publish_engaged(false);
+
+        if previous.is_some() {
+            self.announce(previous, None);
+        }
+    }
+
+    fn announce(&self, previous: Option<Uuid>, next: Option<Uuid>) {
+        for handler in self.engagement_handlers.read().unwrap_or_else(|poisoned| poisoned.into_inner()).iter() {
+            handler(previous, next);
+        }
     }
 
     fn send_release(&self, peer: Uuid) {
@@ -482,6 +502,23 @@ mod tests {
         router.capture(&key(2, 30, InputEventFlags::UP));
 
         assert_eq!(2, seen.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn changes_of_target_are_announced_once_each() {
+        let (router, _) = create();
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let record = Arc::clone(&heard);
+        router.on_engagement_changed(move |previous, next| record.lock().unwrap().push((previous, next)));
+
+        let (first, second) = (Uuid::new_v4(), Uuid::new_v4());
+        router.engage(first);
+        router.engage(first);
+        router.engage(second);
+        router.disengage();
+        router.disengage();
+
+        assert_eq!(vec![(None, Some(first)), (Some(first), Some(second)), (Some(second), None)], *heard.lock().unwrap());
     }
 
     #[test]

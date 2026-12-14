@@ -25,6 +25,12 @@ use crate::registry::PeerRegistry;
 use crate::remote_input::RemoteInput;
 use crate::router::{InputRouter, PeerSender};
 
+type ControlHandler = Arc<dyn Fn(Uuid, &[u8]) + Send + Sync>;
+
+/// A control message that cannot be written in this long is going to a link that has stopped
+/// draining.
+const CONTROL_WRITE_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// How often to reconcile: should anything be listening, are peers still dialled.
 ///
 /// Slow on purpose. Nothing on the latency path goes through here -- once a link exists, its pump
@@ -95,6 +101,10 @@ pub struct MeshHost {
     pairing: Mutex<Option<OpenPairing>>,
     joining: AtomicUsize,
 
+    /// Hear control messages from paired machines. Kept here, not only on the mesh, because the
+    /// mesh is rebuilt whenever it stops and starts.
+    control_handlers: RwLock<Vec<ControlHandler>>,
+
     kick: Notify,
     cancel: CancellationToken,
     task: Mutex<Option<JoinHandle<()>>>,
@@ -119,6 +129,7 @@ impl MeshHost {
             candidates: Mutex::new(HashMap::new()),
             pairing: Mutex::new(None),
             joining: AtomicUsize::new(0),
+            control_handlers: RwLock::new(Vec::new()),
             kick: Notify::new(),
             cancel: CancellationToken::new(),
             task: Mutex::new(None),
@@ -192,6 +203,30 @@ impl MeshHost {
 
     pub fn discovered_peer_count(&self) -> usize {
         lock(&self.endpoints).len()
+    }
+
+    /// Hears control messages from paired machines. Register before [`Self::start`].
+    pub fn on_control(&self, handler: impl Fn(Uuid, &[u8]) + Send + Sync + 'static) {
+        self.control_handlers.write().unwrap_or_else(|poisoned| poisoned.into_inner()).push(Arc::new(handler));
+    }
+
+    /// Sends a control message to a paired machine. Returns whether it was written.
+    pub async fn send_control(&self, peer: Uuid, payload: &[u8]) -> bool {
+        let Some(connection) = self.mesh().and_then(|mesh| mesh.connection(peer)) else {
+            return false;
+        };
+
+        match tokio::time::timeout(CONTROL_WRITE_TIMEOUT, connection.send_control(payload)).await {
+            Ok(Ok(())) => true,
+            Ok(Err(error)) => {
+                log::info!("control message to {peer} failed: {error}");
+                false
+            }
+            Err(_) => {
+                log::info!("control message to {peer} stalled");
+                false
+            }
+        }
     }
 
     /// Records where a paired machine can be reached, and dials it if this side should.
@@ -279,6 +314,11 @@ impl MeshHost {
 
         let remote = Arc::clone(&self.remote);
         mesh.on_input(move |peer, events, _| remote.receive(peer, events));
+
+        for handler in self.control_handlers.read().unwrap_or_else(|poisoned| poisoned.into_inner()).iter() {
+            let handler = Arc::clone(handler);
+            mesh.on_control(move |peer, payload| handler(peer, payload));
+        }
 
         let (remote, router) = (Arc::clone(&self.remote), Arc::clone(&self.router));
         mesh.on_connection_changed(move |peer, connected| {

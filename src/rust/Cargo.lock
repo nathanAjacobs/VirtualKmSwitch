@@ -480,6 +480,7 @@ dependencies = [
  "vkms-core",
  "vkms-ipc",
  "vkms-win",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -528,6 +529,7 @@ dependencies = [
 name = "vkms-service"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "log",
  "serde",
  "serde_json",

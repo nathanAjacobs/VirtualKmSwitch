@@ -1,5 +1,5 @@
-//! The pair of rings connecting the service to one session agent, and the naming both sides derive
-//! independently.
+//! The pair of rings connecting the service to one session agent -- plus, for the Default desktop's
+//! agent, the clipboard mailbox -- and the naming both sides derive independently.
 //!
 //! There is a pair per *desktop*, not per machine. Injection only works from a process created on
 //! the target desktop, so the service runs one agent on Default and one on Winlogon, each with its
@@ -9,7 +9,13 @@ use std::sync::atomic::Ordering;
 
 use vkms_win::Win32Error;
 
+use crate::clipboard_mailbox::ClipboardMailbox;
 use crate::shared_ring::SharedMemoryRing;
+
+/// The desktop whose agent looks after the clipboard. The clipboard belongs to the window station,
+/// which both desktops share, so one agent is enough; Default is the one that is always there to
+/// answer, where Winlogon's is up only while its desktop matters.
+pub const CLIPBOARD_DESKTOP: &str = "Default";
 
 /// Bit in the inject ring's control word: this machine is driving another, so the agent should
 /// swallow local input and forward it.
@@ -28,6 +34,9 @@ pub struct AgentChannel {
 
     /// Remote input travelling service to agent, for injection.
     pub to_agent: SharedMemoryRing,
+
+    /// Clipboard requests to the agent. Only on [`CLIPBOARD_DESKTOP`].
+    pub clipboard: Option<ClipboardMailbox>,
 }
 
 impl AgentChannel {
@@ -47,16 +56,24 @@ impl AgentChannel {
     ) -> Result<Self, Win32Error> {
         let to_service = SharedMemoryRing::create(&capture_ring_name(desktop, session_id), capacity, system_only, global)?;
         let to_agent = SharedMemoryRing::create(&inject_ring_name(desktop, session_id), capacity, system_only, global)?;
+        let clipboard = desktop
+            .eq_ignore_ascii_case(CLIPBOARD_DESKTOP)
+            .then(|| ClipboardMailbox::create(&clipboard_name(desktop, session_id), system_only, global))
+            .transpose()?;
 
-        Ok(Self { desktop: desktop.to_owned(), to_service, to_agent })
+        Ok(Self { desktop: desktop.to_owned(), to_service, to_agent, clipboard })
     }
 
     /// Opens both rings from the agent side.
     pub fn open(desktop: &str, session_id: u32, capacity: usize, global: bool) -> Result<Self, Win32Error> {
         let to_service = SharedMemoryRing::open(&capture_ring_name(desktop, session_id), capacity, global)?;
         let to_agent = SharedMemoryRing::open(&inject_ring_name(desktop, session_id), capacity, global)?;
+        let clipboard = desktop
+            .eq_ignore_ascii_case(CLIPBOARD_DESKTOP)
+            .then(|| ClipboardMailbox::open(&clipboard_name(desktop, session_id), global))
+            .transpose()?;
 
-        Ok(Self { desktop: desktop.to_owned(), to_service, to_agent })
+        Ok(Self { desktop: desktop.to_owned(), to_service, to_agent, clipboard })
     }
 
     /// The desktop this channel serves, e.g. "Default" or "Winlogon".
@@ -116,4 +133,8 @@ fn capture_ring_name(desktop: &str, session_id: u32) -> String {
 
 fn inject_ring_name(desktop: &str, session_id: u32) -> String {
     format!("Inject.{desktop}.{session_id}")
+}
+
+fn clipboard_name(desktop: &str, session_id: u32) -> String {
+    format!("Clipboard.{desktop}.{session_id}")
 }

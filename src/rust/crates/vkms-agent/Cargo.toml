@@ -14,4 +14,5 @@ path = "src/main.rs"
 vkms-core.workspace = true
 vkms-win.workspace = true
 vkms-ipc.workspace = true
+windows-sys.workspace = true
 log.workspace = true

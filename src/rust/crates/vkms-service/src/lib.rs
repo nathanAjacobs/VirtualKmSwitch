@@ -4,6 +4,7 @@
 //! is paired with, the links to them, pairing itself, and which machine -- if any -- this one is
 //! currently driving. Input is captured and injected by the session agents it supervises.
 
+pub mod clipboard;
 pub mod control;
 pub mod durable;
 pub mod mesh_host;

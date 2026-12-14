@@ -455,3 +455,107 @@ async fn the_controller_reaches_the_service_over_the_real_pipe() {
 
     alice.stop().await;
 }
+
+/// Stands in for the Default desktop's agent answering clipboard requests, over a pretend clipboard.
+struct FakeClipboardAgent {
+    clipboard: Arc<std::sync::Mutex<(Option<String>, u32)>>,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl FakeClipboardAgent {
+    /// Gives `machine` an agent on the clipboard's desktop, holding `text`.
+    fn attach(machine: &Machine, text: &str) -> Self {
+        use vkms_ipc::{ClipboardReply, ClipboardRequest};
+
+        // A session id of its own per machine, since both share this process's namespace.
+        let session = rand_session();
+        let channel = Arc::new(
+            AgentChannel::create(vkms_ipc::agent_channel::CLIPBOARD_DESKTOP, session, 1024, false, false)
+                .expect("a local agent channel with a clipboard"),
+        );
+        machine.service().channels.set(vec![Arc::clone(&channel)]);
+
+        let clipboard = Arc::new(std::sync::Mutex::new((Some(text.to_owned()), 1)));
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+        let thread = {
+            let (clipboard, stop) = (Arc::clone(&clipboard), Arc::clone(&stop));
+            std::thread::spawn(move || {
+                let mailbox = channel.clipboard.as_ref().unwrap();
+                while !stop.load(std::sync::atomic::Ordering::Acquire) {
+                    mailbox.wait_for_request(Duration::from_millis(20));
+                    mailbox.serve(|request| {
+                        let mut state = clipboard.lock().unwrap();
+                        match request {
+                            ClipboardRequest::Read { unless_sequence } if unless_sequence == Some(state.1) => {
+                                ClipboardReply::Done { sequence: state.1, text: None }
+                            }
+                            ClipboardRequest::Read { .. } => ClipboardReply::Done { sequence: state.1, text: state.0.clone() },
+                            ClipboardRequest::Write { text: Some(text) } => {
+                                *state = (Some(text), state.1 + 1);
+                                ClipboardReply::Done { sequence: state.1, text: None }
+                            }
+                            ClipboardRequest::Write { text: None } => ClipboardReply::Done { sequence: state.1, text: None },
+                        }
+                    });
+                }
+            })
+        };
+
+        Self { clipboard, stop, thread: Some(thread) }
+    }
+
+    fn copy(&self, text: &str) {
+        let mut state = self.clipboard.lock().unwrap();
+        *state = (Some(text.to_owned()), state.1 + 1);
+    }
+
+    fn text(&self) -> Option<String> {
+        self.clipboard.lock().unwrap().0.clone()
+    }
+}
+
+impl Drop for FakeClipboardAgent {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Release);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn rand_session() -> u32 {
+    Uuid::new_v4().as_u128() as u32 | 0x8000_0000
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn clipboard_text_goes_with_control_and_comes_back_only_when_copied_there() {
+    let (alice, bob) = paired_and_linked().await;
+
+    // Large enough to need several frames.
+    let long: String = "the quick brown fox ✓ ".repeat(8_000);
+    let alice_clipboard = FakeClipboardAgent::attach(&alice, &long);
+    let bob_clipboard = FakeClipboardAgent::attach(&bob, "Bob's own");
+
+    let engaged = alice.ask(ControlRequest::new(ControlVerb::Engage).with("nodeId", bob.id().to_string())).await;
+    assert!(engaged.success, "{:?}", engaged.error);
+    wait_for("Alice's clipboard to reach Bob", || bob_clipboard.text().as_deref() == Some(long.as_str())).await;
+
+    // Back without copying anything on Bob: Alice's clipboard is left alone.
+    alice.ask(ControlRequest::new(ControlVerb::Disengage)).await;
+    alice_clipboard.copy("copied on Alice later");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(Some("copied on Alice later".into()), alice_clipboard.text());
+
+    // Again, this time copying on Bob while driving it.
+    alice.ask(ControlRequest::new(ControlVerb::Engage).with("nodeId", bob.id().to_string())).await;
+    wait_for("the newer text to reach Bob", || bob_clipboard.text().as_deref() == Some("copied on Alice later")).await;
+    bob_clipboard.copy("copied on Bob");
+    alice.ask(ControlRequest::new(ControlVerb::Disengage)).await;
+    wait_for("Bob's text to come back to Alice", || alice_clipboard.text().as_deref() == Some("copied on Bob")).await;
+
+    drop((alice_clipboard, bob_clipboard));
+    alice.stop().await;
+    bob.stop().await;
+}

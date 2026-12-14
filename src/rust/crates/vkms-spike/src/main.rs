@@ -11,6 +11,10 @@
 //! `--block <seconds>` blocks local input at once, as while driving another machine, and prints
 //! the keys captured, for checking by hand what still reaches the local machine -- Windows-key
 //! shortcuts such as Win+G. `--no-decoy` leaves the focus decoy out.
+//!
+//! `--clipboard` puts text on the real clipboard through the agent's clipboard code, the way the
+//! service asks for it, reads it back, checks that a later copy is noticed and an absence of one is
+//! not, then puts back whatever text was there before.
 
 mod uac;
 
@@ -69,11 +73,99 @@ fn main() {
         block_for(Duration::from_secs(seconds), !flag("--no-decoy"))
     } else if flag("--hooks") {
         verify_hook_health()
+    } else if flag("--clipboard") {
+        verify_clipboard()
     } else {
         verify_replay(flag("--keyboard"))
     };
 
     std::process::exit(code);
+}
+
+fn verify_clipboard() -> i32 {
+    use vkms_agent::clipboard::ClipboardServant;
+    use vkms_ipc::agent_channel::CLIPBOARD_DESKTOP;
+    use vkms_ipc::{AgentChannel, ClipboardReply, ClipboardRequest};
+    use vkms_win::clipboard;
+
+    println!("Virtual KM Switch clipboard verification");
+    println!("{RULE}");
+
+    let before = clipboard::read_text().ok().flatten();
+
+    // The same channel the service creates for the Default desktop's agent, in the Local namespace
+    // because this runs as an ordinary user. The service's half and the agent's half are both here.
+    let channel = match AgentChannel::create(CLIPBOARD_DESKTOP, u32::MAX - std::process::id(), 16, false, false) {
+        Ok(channel) => Arc::new(channel),
+        Err(error) => {
+            println!("could not create the channel: {error}");
+            return 1;
+        }
+    };
+
+    let servant = match ClipboardServant::start(&channel) {
+        Ok(Some(servant)) => servant,
+        Ok(None) => {
+            println!("the channel has no clipboard mailbox");
+            return 1;
+        }
+        Err(error) => {
+            println!("could not start answering: {error}");
+            return 1;
+        }
+    };
+
+    let mailbox = channel.clipboard.as_ref().unwrap();
+    let call = |request: ClipboardRequest| mailbox.call(&request, Duration::from_secs(2));
+    let mut ok = true;
+    let mut check = |what: &str, passed: bool| {
+        println!("  [{}] {what}", if passed { "ok" } else { "FAIL" });
+        ok &= passed;
+    };
+
+    let first = "Virtual KM Switch clipboard check \u{2713} \u{1F4CB}\r\nsecond line";
+    let written = call(ClipboardRequest::Write { text: Some(first.into()) });
+    let sequence = match written {
+        Some(ClipboardReply::Done { sequence, .. }) => sequence,
+        other => {
+            println!("  [FAIL] writing through the agent: {other:?}");
+            0
+        }
+    };
+    check("text written through the agent", sequence != 0);
+
+    check(
+        "the same text is read back directly from the clipboard",
+        clipboard::read_text().ok().flatten().as_deref() == Some(first),
+    );
+
+    check(
+        "with nothing copied since, no text comes back",
+        call(ClipboardRequest::Read { unless_sequence: Some(sequence) }) == Some(ClipboardReply::Done { sequence, text: None }),
+    );
+
+    let second = "copied afterwards";
+    call(ClipboardRequest::Write { text: Some(second.into()) });
+    check(
+        "after a later copy, the new text comes back",
+        matches!(
+            call(ClipboardRequest::Read { unless_sequence: Some(sequence) }),
+            Some(ClipboardReply::Done { text: Some(text), .. }) if text == second
+        ),
+    );
+
+    // Put back what was there, if it was text. Anything else on it before is gone, which is said.
+    match before {
+        Some(text) => {
+            call(ClipboardRequest::Write { text: Some(text) });
+            println!("  the clipboard's earlier text has been put back");
+        }
+        None => println!("  the clipboard held no text before; it now holds the test's"),
+    }
+
+    drop(servant);
+    println!("  => clipboard {}", if ok { "works" } else { "DOES NOT WORK" });
+    i32::from(!ok)
 }
 
 fn verify_replay(keyboard: bool) -> i32 {
